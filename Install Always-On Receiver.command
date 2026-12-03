@@ -18,7 +18,7 @@ PLIST="$AGENTS/com.drawbridge.receiver.plist"
 # there. config.json is only copied if absent, so your edits survive.
 DEPLOY="$HOME/Library/Application Support/drawbridge"
 mkdir -p "$DEPLOY"
-cp "$DIR/drawbridge/send_to_phone.py" "$DIR/drawbridge/receive_on_mac.py" "$DIR/drawbridge/localsend.py" "$DEPLOY/"
+cp "$DIR"/drawbridge/*.py "$DEPLOY/"
 [ -f "$DEPLOY/config.json" ] || cp "$DIR/drawbridge/config.example.json" "$DEPLOY/config.json"
 
 mkdir -p "$AGENTS"
@@ -42,6 +42,10 @@ cat > "$PLIST" <<PLISTEOF
     <true/>
     <key>KeepAlive</key>
     <true/>
+    <!-- If it cannot start (say the LocalSend desktop app holds the port),
+         retry every 30s instead of every 10s, so the log stays readable. -->
+    <key>ThrottleInterval</key>
+    <integer>30</integer>
     <key>StandardOutPath</key>
     <string>${LOGDIR}/receiver.log</string>
     <key>StandardErrorPath</key>
@@ -57,7 +61,8 @@ launchctl load "$PLIST"
 
 echo "Installed. This Mac now receives from the phone in the background,"
 echo "even after a reboot. Files save to ~/Drawbridge."
-echo "It appears to the phone as 'MacBook' in LocalSend."
+echo "It appears to the phone under this Mac's name ($(scutil --get ComputerName 2>/dev/null || echo MacBook)),"
+echo "unless you set mac.alias in $DEPLOY/config.json."
 echo "Log file: $LOGDIR/receiver.log"
 echo "To turn it off, double-click 'Uninstall Always-On Receiver.command'."
 osascript -e 'display notification "Always-on receiver is running" with title "Drawbridge"' >/dev/null 2>&1 || true

@@ -14,7 +14,7 @@ CONTENTS="$WF/Contents"
 # made in the deployed copy survive re-installs.
 DEPLOY="$HOME/Library/Application Support/drawbridge"
 mkdir -p "$DEPLOY"
-cp "$DIR/drawbridge/send_to_phone.py" "$DIR/drawbridge/receive_on_mac.py" "$DIR/drawbridge/localsend.py" "$DEPLOY/"
+cp "$DIR"/drawbridge/*.py "$DEPLOY/"
 [ -f "$DEPLOY/config.json" ] || cp "$DIR/drawbridge/config.example.json" "$DEPLOY/config.json"
 
 mkdir -p "$CONTENTS"
@@ -57,13 +57,15 @@ SEND_SCRIPT="$DEPLOY/send_to_phone.py" python3 - "$CONTENTS/document.wflow" <<'P
 import os, plistlib, sys, uuid
 
 send = os.environ["SEND_SCRIPT"]
+# send_to_phone.py --notify shows its own notifications (sending, sent, or
+# what went wrong). The shell only speaks up if Python itself fell over,
+# which shows as an exit code other than 0, 1 or 2.
 command = (
     'LOG="$HOME/Library/Logs/Drawbridge"; mkdir -p "$LOG"\n'
-    '/usr/bin/python3 "%s" --discover "$@" > "$LOG/send.log" 2>&1\n'
-    'if [ $? -eq 0 ]; then\n'
-    "  osascript -e 'display notification \"Sent to your phone\" with title \"Drawbridge\"'\n"
-    'else\n'
-    "  osascript -e 'display notification \"Send failed - is LocalSend open on the phone and on the same Wi-Fi?\" with title \"Drawbridge\"'\n"
+    '/usr/bin/python3 "%s" --notify "$@" > "$LOG/send.log" 2>&1\n'
+    'status=$?\n'
+    'if [ $status -gt 2 ]; then\n'
+    "  osascript -e 'display notification \"Send to Phone crashed. Details in ~/Library/Logs/Drawbridge/send.log\" with title \"Drawbridge\"'\n"
     'fi\n'
 ) % send
 
@@ -139,13 +141,13 @@ plutil -lint "$CONTENTS/document.wflow" >/dev/null
 echo "Installed 'Send to Phone' into your right-click menu."
 echo
 echo "Use it: select file(s) in Finder -> right-click -> Quick Actions"
-echo "(or the Services submenu) -> Send to Phone."
+echo "(or the Services submenu) -> Send to Phone. Folders work too."
 echo
 echo "If it doesn't appear right away: open a NEW Finder window, or log out and"
 echo "back in once. You can also enable it in System Settings -> Keyboard ->"
 echo "Keyboard Shortcuts -> Services -> Files and Folders -> Send to Phone."
 echo
-echo "To remove it later, delete: ~/Library/Services/Send to Phone.workflow"
+echo "To remove it later, double-click 'Uninstall Right-Click Menu.command'."
 osascript -e 'display notification "Right-click menu installed" with title "Drawbridge"' >/dev/null 2>&1 || true
 
 read -r -t 10 -p "(this window closes in 10s, or press Return) " _ || true

@@ -32,6 +32,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "drawbridge"))
 
 import localsend
+import macos
+import receive_on_mac
 import send_to_phone
 
 logging.getLogger("drawbridge").addHandler(logging.NullHandler())
@@ -462,13 +464,214 @@ class DiscoveryTests(unittest.TestCase):
         shim.socket = lambda *args, **kwargs: fake
 
         with unittest.mock.patch.object(send_to_phone, "socket", shim), \
-             unittest.mock.patch.object(send_to_phone, "announce_self", lambda fp: None):
+             unittest.mock.patch.object(send_to_phone, "local_ipv4", lambda: "192.168.1.67"), \
+             unittest.mock.patch.object(send_to_phone, "announce_self", lambda *a, **k: None):
             result = send_to_phone.discover_by_multicast("test-mac", timeout=30.0)
 
         self.assertEqual(result, "192.168.1.64")
         self.assertEqual(
             fake.reads, 3, "discovery stopped reading before the phone spoke up"
         )
+
+
+
+    def _multicast_with(self, announces, timeout=0.5):
+        """Run discover_by_multicast against a fake socket that delivers
+        ``announces`` as (payload_dict, ip) pairs, then goes quiet."""
+        queue = [(json.dumps(a).encode("utf-8"), (ip, 53317)) for a, ip in announces]
+
+        class FakeSocket:
+            def setsockopt(self, *args):
+                pass
+
+            def bind(self, addr):
+                pass
+
+            def settimeout(self, value):
+                pass
+
+            def close(self):
+                pass
+
+            def recvfrom(self, size):
+                if queue:
+                    return queue.pop(0)
+                time.sleep(0.05)
+                raise socket.timeout("timed out")
+
+        shim = types.SimpleNamespace(
+            **{name: getattr(socket, name) for name in dir(socket) if not name.startswith("_")}
+        )
+        shim.socket = lambda *args, **kwargs: FakeSocket()
+        others = []
+        with unittest.mock.patch.object(send_to_phone, "socket", shim), \
+             unittest.mock.patch.object(send_to_phone, "local_ipv4", lambda: "192.168.1.67"), \
+             unittest.mock.patch.object(send_to_phone, "announce_self", lambda *a, **k: None):
+            result = send_to_phone.discover_by_multicast(
+                "drawbridge-mac", timeout=timeout, others=others
+            )
+        return result, others
+
+    def test_multicast_skips_this_mac_and_other_computers(self):
+        """Found in the field: an older receiver on this same Mac announces
+        under a different fingerprint, and discovery took it for the phone,
+        so Send to Phone tried to send to the Mac itself."""
+        result, others = self._multicast_with(
+            [
+                ({"alias": "MacBook", "deviceType": "desktop", "fingerprint": "airdrop-bridge-mac"}, "192.168.1.67"),
+                ({"alias": "Office PC", "deviceType": "desktop", "fingerprint": "pc"}, "192.168.1.20"),
+                ({"alias": "blubub", "deviceType": "mobile", "fingerprint": "phone"}, "192.168.1.64"),
+            ]
+        )
+        self.assertEqual(result, "192.168.1.64")
+        self.assertEqual(others, ["192.168.1.20"])
+
+    def test_multicast_never_returns_a_computer_as_the_phone(self):
+        result, others = self._multicast_with(
+            [({"alias": "Office PC", "deviceType": "desktop", "fingerprint": "pc"}, "192.168.1.20")]
+        )
+        self.assertIsNone(result)
+        self.assertEqual(others, ["192.168.1.20"])
+
+
+class ReceiverListenTests(unittest.TestCase):
+    def test_receiver_multicast_listen_survives_quiet_seconds(self):
+        """Same trap as the sender's discovery: on Python 3.9 a quiet
+        second raises socket.timeout, which is not TimeoutError, so the
+        receiver's listen thread used to exit after its first second."""
+
+        class QuietSocket:
+            def __init__(self):
+                self.reads = 0
+
+            def recvfrom(self, size):
+                self.reads += 1
+                if self.reads <= 2:
+                    raise socket.timeout("timed out")
+                raise OSError("closed")  # how stop() ends the loop
+
+        tmp = Path(tempfile.mkdtemp(prefix="drawbridge-listen-"))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        server = localsend.LocalSendServer(
+            localsend.make_info("Test Mac", 0), tmp, enable_multicast=False
+        )
+        fake = QuietSocket()
+        server._announce_sock = fake
+        server._listen_loop()
+        self.assertEqual(fake.reads, 3, "listen loop gave up on a quiet second")
+
+
+class SenderNameTests(LoopbackCase):
+    def test_receiver_is_told_who_sent_each_file(self):
+        got = []
+        self.server.on_file_received_from = lambda path, sender: got.append((path.name, sender))
+        src = self.tmp / "note.txt"
+        src.write_bytes(b"hello")
+        self.assertTrue(self.client.send_file(src))
+        self.assertEqual(got, [("note.txt", "Test Peer")])
+
+
+class BatchNotifierTests(unittest.TestCase):
+    def test_a_burst_of_files_is_one_notification(self):
+        shown = []
+        notifier = receive_on_mac.BatchNotifier(lambda t, m: shown.append((t, m)), quiet=0.2)
+        for name in ("a.jpg", "b.jpg", "c.jpg", "d.jpg"):
+            notifier.add(Path(name), "blubub")
+        time.sleep(0.6)
+        self.assertEqual(shown, [("Received from blubub", "4 files: a.jpg, b.jpg and 2 more")])
+
+    def test_single_file_names_the_file(self):
+        title, message = receive_on_mac.BatchNotifier.describe([(Path("clip.mp4"), "")])
+        self.assertEqual((title, message), ("Received from your phone", "clip.mp4"))
+
+
+class SendHelperTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="drawbridge-send-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+
+    def test_folders_expand_and_hidden_files_are_skipped(self):
+        trip = self.tmp / "Trip"
+        (trip / "day1").mkdir(parents=True)
+        (trip / ".hidden").mkdir()
+        (trip / "a.jpg").write_bytes(b"a")
+        (trip / "day1" / "b.jpg").write_bytes(b"b")
+        (trip / ".DS_Store").write_bytes(b"junk")
+        (trip / ".hidden" / "c.jpg").write_bytes(b"c")
+        single = self.tmp / "single.mp4"
+        single.write_bytes(b"s")
+
+        files, problems = send_to_phone.expand_paths(
+            [str(trip), str(single), str(single), str(self.tmp / "missing.txt")]
+        )
+        self.assertEqual([p.name for p in files], ["a.jpg", "b.jpg", "single.mp4"])
+        self.assertEqual(len(problems), 1)
+        self.assertIn("missing.txt", problems[0])
+
+    def test_human_size(self):
+        self.assertEqual(macos.human_size(500), "500 bytes")
+        self.assertEqual(macos.human_size(1536), "1.5 KB")
+        self.assertEqual(macos.human_size(120 * 1024 * 1024), "120 MB")
+
+    def test_mac_alias_prefers_config_then_computer_name(self):
+        self.assertEqual(macos.mac_alias({"mac": {"alias": "Desk"}}), "Desk")
+        with unittest.mock.patch.object(macos, "computer_name", lambda: "Dean's Mac"):
+            self.assertEqual(macos.mac_alias({"mac": {"alias": ""}}), "Dean's Mac")
+            self.assertEqual(macos.mac_alias({}), "Dean's Mac")
+
+
+class RememberedPhoneTests(unittest.TestCase):
+    """The last phone is tried before any search, so a repeat send starts
+    at once instead of after several seconds of discovery."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="drawbridge-remember-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        env = unittest.mock.patch.dict(os.environ, {"DRAWBRIDGE_STATE_DIR": str(self.tmp / "state")})
+        env.start()
+        self.addCleanup(env.stop)
+        self.server = start_loopback_server(self.tmp / "target")
+        self.addCleanup(self.server.stop)
+        self.cfg = {"phone": {"port": self.server.actual_port}}
+        # Any fall-through to a real search would be a test failure, and
+        # must never touch the actual network.
+        self.searched = []
+        for name in ("discover_phone", "default_gateway"):
+            patcher = unittest.mock.patch.object(
+                send_to_phone, name, lambda *a, _n=name, **k: self.searched.append(_n)
+            )
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def test_remembered_phone_is_used_without_searching(self):
+        send_to_phone.remember_phone("127.0.0.1", {"alias": "Test Mac", "fingerprint": "test-mac"})
+        host, info = send_to_phone.find_phone(self.cfg, "this-mac", "Me")
+        self.assertEqual(host, "127.0.0.1")
+        self.assertEqual(info["alias"], "Test Mac")
+        self.assertEqual(self.searched, [])
+
+    def test_a_different_device_at_the_old_address_is_not_trusted(self):
+        send_to_phone.remember_phone("127.0.0.1", {"alias": "Old Phone", "fingerprint": "old-fp"})
+        send_to_phone.find_phone(self.cfg, "this-mac", "Me")
+        self.assertEqual(self.searched, ["discover_phone", "default_gateway"])
+
+    def test_configured_host_is_tried_first(self):
+        cfg = {"phone": {"host": "127.0.0.1", "port": self.server.actual_port}}
+        host, info = send_to_phone.find_phone(cfg, "this-mac", "Me")
+        self.assertEqual(host, "127.0.0.1")
+        self.assertIsNotNone(info)
+        self.assertEqual(self.searched, [])
+
+    def test_a_full_send_remembers_the_phone(self):
+        src = self.tmp / "clip.bin"
+        src.write_bytes(os.urandom(4096))
+        cfg_path = self.tmp / "config.json"
+        cfg_path.write_text(json.dumps({"phone": {"protocol": "http", "port": self.server.actual_port}}))
+        rc = send_to_phone.main(["--config", str(cfg_path), "--host", "127.0.0.1", str(src)])
+        self.assertEqual(rc, 0)
+        self.assertEqual(send_to_phone.last_phone()["host"], "127.0.0.1")
+        self.assertEqual(send_to_phone.last_phone()["alias"], "Test Mac")
+        self.assertTrue((self.tmp / "target" / "clip.bin").is_file())
 
 
 if __name__ == "__main__":

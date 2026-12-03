@@ -255,7 +255,7 @@ class _Sessions:
             self._sessions.pop(sid, None)
             self._created.pop(sid, None)
 
-    def create(self, files: dict) -> tuple[str, dict]:
+    def create(self, files: dict, sender: str = "") -> tuple[str, dict]:
         session_id = uuid.uuid4().hex
         tokens = {}
         entry = {}
@@ -266,6 +266,7 @@ class _Sessions:
                 "token": token,
                 "meta": meta,
                 "received": False,
+                "sender": sender,
                 "lock": threading.Lock(),
             }
         with self._lock:
@@ -369,7 +370,10 @@ def _make_handler(server_obj: LocalSendServer):
             if not files:
                 self._send_empty(204)
                 return
-            session_id, tokens = server_obj.sessions.create(files)
+            sender = (body.get("info") or {}).get("alias") or ""
+            if not isinstance(sender, str):
+                sender = ""
+            session_id, tokens = server_obj.sessions.create(files, sender=sender)
             self._send_json(200, {"sessionId": session_id, "files": tokens})
 
         def _handle_upload(self, parsed):
@@ -417,6 +421,13 @@ def _make_handler(server_obj: LocalSendServer):
                 except Exception:
                     server_obj.log.exception(
                         "on_file_received callback failed for %s", dest
+                    )
+            if server_obj.on_file_received_from:
+                try:
+                    server_obj.on_file_received_from(dest, entry["sender"])
+                except Exception:
+                    server_obj.log.exception(
+                        "on_file_received_from callback failed for %s", dest
                     )
 
             if session and all(e["received"] for e in session.values()):
@@ -584,6 +595,7 @@ class LocalSendServer:
         bind_host: str = "0.0.0.0",
         port: int = MULTICAST_PORT,
         on_file_received=None,
+        on_file_received_from=None,
         chunk_size: int = DEFAULT_CHUNK_SIZE,
         announce_interval: float = 5.0,
         enable_multicast: bool = True,
@@ -597,6 +609,9 @@ class LocalSendServer:
         self.bind_host = bind_host
         self.port = port
         self.on_file_received = on_file_received
+        # Like on_file_received, but also given the sender's alias (from
+        # its prepare-upload), so a notification can say who it came from.
+        self.on_file_received_from = on_file_received_from
         self.chunk_size = chunk_size
         self.announce_interval = announce_interval
         self.enable_multicast = enable_multicast
@@ -694,7 +709,11 @@ class LocalSendServer:
         while not self._stop_event.is_set():
             try:
                 data, addr = self._announce_sock.recvfrom(65536)
-            except TimeoutError:
+            except socket.timeout:
+                # A quiet second. socket.timeout is not TimeoutError on the
+                # Python macOS ships (3.9), so catching TimeoutError here let
+                # the first quiet second fall through to OSError and end the
+                # loop for good.
                 continue
             except OSError:
                 break
