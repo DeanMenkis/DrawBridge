@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/logo.svg" alt="Drawbridge" width="720">
+  <img src="assets/logo.png" alt="Drawbridge" width="800">
 </p>
 
 # Drawbridge
