@@ -1,5 +1,8 @@
 <p align="center">
-  <img src="assets/logo.png" alt="Drawbridge" width="800">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="assets/logo.png">
+    <img src="assets/logo-animated.webp" alt="Drawbridge" width="800">
+  </picture>
 </p>
 
 # Drawbridge

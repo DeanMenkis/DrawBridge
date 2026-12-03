@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Drawbridge, ripple (soft serif)</title>
+</head>
+<body style="margin:0;background:#000">
+
+
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght,SOFT,WONK@144,900,100,1&display=swap">
+<style>
+body{margin:0}
+a{color:#FFB347}a:hover{color:#FF6B35}
+.screen{position:relative;overflow:hidden;background:radial-gradient(ellipse at 50% 50%, #140f12 0%, #080608 55%, #020202 100%)}
+.art.glow{filter:blur(0.4px) drop-shadow(0 0 2px rgba(255,214,170,0.45)) drop-shadow(0 0 18px rgba(255,107,53,0.28))}
+.grille{position:absolute;inset:0;pointer-events:none;background:repeating-linear-gradient(90deg, rgba(0,0,0,0.4) 0 1px, rgba(0,0,0,0) 1px 3px)}
+.scan{position:absolute;inset:0;pointer-events:none;background:repeating-linear-gradient(0deg, rgba(0,0,0,0.34) 0 1px, rgba(0,0,0,0) 1px 3px)}
+.vignette{position:absolute;inset:0;pointer-events:none;background:radial-gradient(ellipse at center, rgba(0,0,0,0) 55%, rgba(0,0,0,0.72) 100%)}
+.lockup{position:relative;line-height:0.92;white-space:nowrap}
+.ink{-webkit-background-clip:text;background-clip:text;color:transparent;padding:0.4em 0.1em}
+.shadow{position:absolute;left:0;top:0;padding:0.4em 0.1em;color:#24101f}
+.fx{position:absolute;left:0;top:0;overflow:visible}
+</style>
+
+<div class="screen" style="width: 1280px; height: 640px; box-sizing: border-box; display: flex; align-items: center; justify-content: center">
+<div class="art glow">
+<div class="lockup" role="img" aria-label="drawbridge" style="font-family: 'Fraunces', serif; font-weight: 900; font-variation-settings: 'SOFT' 100, 'WONK' 1, 'opsz' 144; font-size: 190px; letter-spacing: -0.02em">
+<div class="shadow" aria-hidden="true" style="transform: translate(0.035em, 0.045em)"><div style="padding-left: 0.55em">draw</div><div>brıdge</div></div>
+<div class="ink" style="position: relative; background-color: #5A3FA0;"><div style="padding-left: 0.55em">draw</div><div>br<span data-k="i">ı</span>dge<span data-k="base" style="display: inline-block; width: 0; height: 0"></span></div></div>
+<svg class="fx" style="mix-blend-mode: screen" aria-hidden="true" width="1" height="1"><g id="rings"></g></svg>
+<svg class="fx" aria-hidden="true" width="1" height="1"><g id="dot"></g></svg>
+</div>
+</div>
+<div class="grille"></div><div class="scan"></div><div class="vignette"></div>
+</div>
+
+<script>
+function ripGeom(box, els, C) {
+  var cs = getComputedStyle(box), size = parseFloat(cs.fontSize);
+  var ctx = document.createElement('canvas').getContext('2d');
+  ctx.font = cs.fontWeight + ' ' + size + 'px ' + cs.fontFamily;
+  var xh = ctx.measureText('x').actualBoundingBoxAscent;
+  var mi = ctx.measureText('\u0131');
+  var cx = els.i.offsetLeft + (mi.actualBoundingBoxRight - mi.actualBoundingBoxLeft) / 2 + C.nudge * size;
+  var r = C.dot * size, cy = els.base.offsetTop - xh - C.lift * size - r;
+  var band = C.band * size, stops = [];
+  C.bands.forEach(function (c, k) { stops.push(c + ' ' + (k * band).toFixed(1) + 'px ' + ((k + 1) * band).toFixed(1) + 'px'); });
+  var bg = 'radial-gradient(circle at ' + cx.toFixed(1) + 'px ' + cy.toFixed(1) + 'px, ' + stops.join(', ') + ')';
+  var rings = [];
+  for (var k = 1; k <= C.rings; k++) {
+    var R = k * band, a0 = -90 - C.wifi, a1 = -90 + C.wifi, rad = Math.PI / 180;
+    rings.push({ r: R, c: C.bands[Math.min(k, C.bands.length - 1)], o: (0.5 * (1 - k / (C.rings + 2))).toFixed(3),
+      w: (C.ringW * size).toFixed(1),
+      arc: 'M' + (cx + R * Math.cos(a0 * rad)).toFixed(1) + ' ' + (cy + R * Math.sin(a0 * rad)).toFixed(1) + ' A' + R + ' ' + R + ' 0 0 1 ' + (cx + R * Math.cos(a1 * rad)).toFixed(1) + ' ' + (cy + R * Math.sin(a1 * rad)).toFixed(1),
+      ao: (0.55 * (1 - k / (C.rings + 1))).toFixed(3), aw: (C.arcW * size).toFixed(1) });
+  }
+  return { bg: bg, cx: cx, cy: cy, r: r, rings: rings };
+}
+
+var C = {"nudge": 0.012, "dot": 0.068, "lift": 0.08, "band": 0.15, "bands": ["#FFF1D6", "#FFD27A", "#FFB347", "#FF8A3D", "#FF6B35", "#F2496B", "#C93A86", "#8E3FA6", "#5A3FA0"], "rings": 9, "wifi": 48, "ringW": 0.012, "arcW": 0.02};
+var WARM = ["#FFF1D6","#FFD27A","#FFB347","#FF8A3D","#FF6B35","#F2496B","#C93A86","#8E3FA6","#5A3FA0"];
+var PAL = WARM.concat(WARM.slice(1, -1).reverse());   // 16 colours, loops cleanly
+var STEP = 660, N = PAL.length, PERIOD = STEP * N;     // 10.56 s loop
+var NB = 18;                                          // enough bands to cover every letter
+var ns = 'http://www.w3.org/2000/svg', G, box, ink, R, D;
+function mix(a, b, k) {
+  var p = function (h, i) { return parseInt(h.substr(1 + 2 * i, 2), 16); }, o = '#';
+  for (var i = 0; i < 3; i++) { o += ('0' + Math.round(p(a, i) + (p(b, i) - p(a, i)) * k).toString(16)).slice(-2); }
+  return o;
+}
+function col(i) { return PAL[((i % N) + N) % N]; }
+function setup() {
+  box = document.querySelector('.lockup'); ink = box.querySelector('.ink');
+  G = ripGeom(box, { i: box.querySelector('[data-k=i]'), base: box.querySelector('[data-k=base]') }, C);
+  R = document.getElementById('rings'); D = document.getElementById('dot');
+  D.innerHTML = '';
+  var d = document.createElementNS(ns, 'circle');
+  d.setAttribute('cx', G.cx); d.setAttribute('cy', G.cy); d.setAttribute('r', G.r); d.setAttribute('fill', '#F4EDE0');
+  D.appendChild(d);
+}
+function frame(t) {
+  var band = C.band * parseFloat(getComputedStyle(box).fontSize);
+  var u = (t % PERIOD) / STEP, k0 = Math.floor(u), f = u - k0;
+  // band j spans [(j-1+f), (j+f)] * band and was born at step k0-j
+  // each band ends in a thin lighter crest where its ring sits, so a ring
+  // passing through a letter leaves a faint bright line on it
+  var cw = C.ringW * parseFloat(getComputedStyle(box).fontSize), stops = [];
+  for (var j = 0; j <= NB; j++) {
+    var lo = Math.max(0, (j - 1 + f) * band), hi = (j + f) * band, c = col(k0 - j);
+    var k = Math.max(0, 0.38 * (1 - (j + f) / (C.rings + 2)));   // fades out with the rings
+    var crest = k > 0 ? mix(c, '#FFF1D6', k) : c, mid = Math.max(lo, hi - cw);
+    stops.push(c + ' ' + lo.toFixed(2) + 'px ' + mid.toFixed(2) + 'px');
+    stops.push(crest + ' ' + mid.toFixed(2) + 'px ' + hi.toFixed(2) + 'px');
+  }
+  ink.style.backgroundImage = 'radial-gradient(circle at ' + G.cx.toFixed(1) + 'px ' + G.cy.toFixed(1) + 'px, ' + stops.join(', ') + ')';
+  var size = parseFloat(getComputedStyle(box).fontSize), out = '', rad = Math.PI / 180;
+  var a0 = (-90 - C.wifi) * rad, a1 = (-90 + C.wifi) * rad, last = C.rings + 1;
+  for (var j = 0; j <= C.rings; j++) {
+    var r = (j + f) * band; if (r < 1) continue;
+    var p = (j + f) / last;                         // 0 at the dot, 1 at the outermost ring
+    var fade = Math.min(1, (j + f) / 1.2);          // new rings grow in from the dot
+    var c = col(k0 - j - 1);
+    var o = (0.5 * (1 - (j + f) / (C.rings + 2)) * fade).toFixed(3);
+    var ao = (0.55 * Math.max(0, 1 - p) * fade).toFixed(3);
+    out += '<circle cx="' + G.cx + '" cy="' + G.cy + '" r="' + r.toFixed(2) + '" fill="none" stroke="' + c + '" stroke-width="' + (C.ringW * size).toFixed(1) + '" stroke-opacity="' + o + '"/>';
+    // Wi-Fi arcs: stacked sub-arcs, each narrower and thicker, so the arc
+    // swells out of the ring and tapers back into it with no hard step
+    var K = 6;
+    for (var q = 0; q < K; q++) {
+      var w = C.wifi * (1 - q / K), b0 = (-90 - w) * rad, b1 = (-90 + w) * rad;
+      var sw = (C.ringW + (C.arcW - C.ringW) * (q + 1) / K) * size;
+      out += '<path d="M' + (G.cx + r * Math.cos(b0)).toFixed(1) + ' ' + (G.cy + r * Math.sin(b0)).toFixed(1) + ' A' + r.toFixed(2) + ' ' + r.toFixed(2) + ' 0 0 1 ' + (G.cx + r * Math.cos(b1)).toFixed(1) + ' ' + (G.cy + r * Math.sin(b1)).toFixed(1) + '" fill="none" stroke="' + c + '" stroke-width="' + sw.toFixed(2) + '" stroke-opacity="' + (ao / K).toFixed(3) + '"/>';
+    }
+  }
+  R.innerHTML = out;
+}
+var frozen = /t=(\d+)/.exec(location.hash);
+var still = frozen || (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
+function start() {
+  setup();
+  if (still) { frame(frozen ? +frozen[1] : 0); document.body.setAttribute('data-ready', '1'); return; }
+  var t0 = performance.now();
+  (function loop(now) { frame(now - t0); requestAnimationFrame(loop); })(t0);
+}
+document.fonts.ready.then(function () { setTimeout(start, 50); });
+</script>
+</body>
+</html>
