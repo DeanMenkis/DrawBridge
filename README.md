@@ -4,28 +4,33 @@
 
 # Drawbridge
 
-Right-click a file on your Mac. Send it to your Android phone. That's it.
+Google is taking a while to add AirDrop support to my Android phone, so I built it myself.
 
-## The problem
+Right-click a photo, a file, or even a whole folder on my Mac and it's on my phone in a few seconds. Send something from the phone and it lands on the Mac. No cable, no emailing myself, no cloud.
 
-AirDrop does not work with most Android phones. A few new ones (recent Pixels and Samsungs) got it, everyone else is stuck emailing themselves files or plugging in a cable.
+## What I wanted
 
-## The solution
+- One click to send
+- Local Wi-Fi only
+- Optional encryption
 
-Drawbridge puts AirDrop's convenience on any Android phone:
+## What it is
 
-- **Send:** select files or folders in Finder, right-click, Send to Phone. Done. A notification says when it starts, when it lands, and what went wrong if it did not.
-- **Receive:** files from the phone land in `~/Drawbridge` with one notification per batch, saying who sent them. A background service is always listening, even after reboots.
-- **Nothing to install on the Mac.** No dependencies, no package managers. It runs on the Python that comes with macOS. The phone runs the free [LocalSend](https://localsend.org) app.
-- **No cloud.** Everything moves over your Wi-Fi, or the phone's own hotspot with zero internet.
+All it is, is a few Python scripts plus the [LocalSend](https://localsend.org) app on my phone. Nothing to install on the Mac, it runs on the Python macOS already has. I don't have to launch anything either, the receiver runs in the background all the time and starts again after a reboot.
+
+- **Mac to phone:** select files or folders in Finder, right-click, Send to Phone. You get a notification when it starts, when it lands, and if something went wrong.
+- **Phone to Mac:** send from LocalSend and it shows up in `~/Drawbridge`, with one notification per batch saying who sent it.
+- **Offline:** it all goes over your Wi-Fi, or the phone's hotspot with no internet at all.
 
 <p align="center">
   <img src="assets/send-to-phone.png" alt="Send to Phone in the Finder right-click menu" width="560">
 </p>
 
+It's a pretty small problem, but it might be the most useful thing I've vibe coded (with Opus 5.5). Sending lab PDFs, Word docs, Excel sheets or screenshots to my phone instantly is insanely convenient.
+
 ## How it works
 
-Drawbridge speaks the same open protocol as the LocalSend app, and wires it into macOS: a right-click menu item for sending and a background service for receiving. Selecting multiple files (or a folder) sends them as one batch with a single prompt on the phone. The last phone it found is remembered, so the next send starts right away instead of searching the network first. Files are written to a temp file and renamed only when complete, so a dropped connection never leaves you a half-written fake. Transfers can be encrypted end to end.
+Drawbridge talks the same open protocol as the LocalSend app and hooks it into macOS: a Quick Action in the right-click menu for sending, and a launchd service for receiving. A bunch of files or a folder goes over as one batch, so the phone only asks once. It remembers the last phone it found, so the next send skips the network search. Files are saved to a temp file and only renamed once they're complete, so a dropped connection doesn't leave a broken half file behind. Encryption is optional and works end to end.
 
 ## Setup
 
@@ -64,6 +69,24 @@ Double-click `Uninstall Right-Click Menu.command` and `Uninstall Always-On Recei
 ## Security
 
 TLS keys are generated locally and never committed. HTTP mode is cleartext on your LAN, so use encryption on both ends if that matters. The receiver accepts files from any LocalSend sender on your network, so do not run it on networks you do not trust.
+
+## Changelog
+
+**2026-12-02**
+- New logo: "draw" over "bridge", and the dot on the i sends a ripple through the letters, like the AirDrop and Wi-Fi symbols.
+- Folders: right-click a folder and everything inside gets sent. Hidden files like `.DS_Store` are skipped.
+- Faster sends: it remembers the last phone, so it doesn't search the network every time. It also stopped picking up the Mac's own receiver by mistake.
+- One notification per batch instead of one per file, and it says who sent it.
+- The Mac shows up on the phone under its own name instead of "MacBook".
+- `--find` shows which phone it would send to without sending anything.
+- Clear error when port 53317 is already taken, plus an uninstaller for the right-click menu.
+
+**2026-09-06**
+- Fixed phone discovery, which never actually worked. It now asks the network for the phone and scans for it if that fails, so it shows up in about four seconds.
+- Logs moved to `~/Library/Logs/Drawbridge`, because macOS was deleting them from `/tmp`.
+
+**2026-08-31**
+- First release: right-click Send to Phone, always-on receiver, optional encryption.
 
 ## License
 
